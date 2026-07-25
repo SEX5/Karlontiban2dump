@@ -1,0 +1,6 @@
+{
+  "name": "CarX Guard",
+  "description": "Automated account protection and unbanning tool for CarX Street.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
