@@ -14,15 +14,25 @@ import {
   History,
   Activity,
   LogOut,
-  Settings
+  Settings,
+  Eye,
+  ArrowLeft,
+  Calendar,
+  Lock,
+  Database,
+  Info
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
+import { AccountDetail } from './components/AccountDetail';
 
 interface Account {
   username: string;
+  password?: string;
   status: string;
   expiry_date: string;
   last_backup: string;
+  created_at?: string;
+  repair_count?: number;
 }
 
 export default function App() {
@@ -33,6 +43,8 @@ export default function App() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const [selectedAccount, setSelectedAccount] = useState<Account | null>(null);
+  const [isViewingDetails, setIsViewingDetails] = useState(false);
 
   const fetchAccounts = async () => {
     try {
@@ -125,6 +137,36 @@ export default function App() {
       setTimeout(() => setError(null), 3000);
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  const handleRepair = async (username: string) => {
+    setIsSubmitting(true);
+    setSuccess(`Attempting to repair ${username}...`);
+    try {
+      const res = await fetch(`/api/accounts/${username}/repair`, { method: 'POST' });
+      if (!res.ok) throw new Error('Repair failed');
+      setSuccess(`Account ${username} successfully repaired.`);
+      fetchAccounts();
+      setTimeout(() => setSuccess(null), 3000);
+    } catch (err) {
+      setError(`Failed to repair ${username}`);
+      setTimeout(() => setError(null), 3000);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleViewDetails = async (username: string) => {
+    try {
+      const res = await fetch(`/api/accounts/${username}`);
+      const data = await res.json();
+      if (data.username) {
+        setSelectedAccount(data);
+        setIsViewingDetails(true);
+      }
+    } catch (err) {
+      setError(`Failed to load details for ${username}`);
     }
   };
 
@@ -236,9 +278,29 @@ export default function App() {
         </div>
       </header>
 
-      <main className="flex-grow flex flex-col lg:flex-row p-4 md:p-6 gap-6">
-        {/* Sidebar */}
-        <section className="w-full lg:w-80 flex flex-col gap-6 shrink-0">
+      <main className="flex-grow flex flex-col lg:flex-row p-4 md:p-6 gap-6 overflow-hidden">
+        <AnimatePresence mode="wait">
+          {isViewingDetails && selectedAccount ? (
+            <AccountDetail 
+              key="details"
+              account={selectedAccount} 
+              onBack={() => {
+                setIsViewingDetails(false);
+                setSelectedAccount(null);
+                fetchAccounts();
+              }}
+              onRepair={handleRepair}
+            />
+          ) : (
+            <motion.div 
+              key="dashboard"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="flex-grow flex flex-col lg:flex-row gap-6 w-full overflow-hidden"
+            >
+              {/* Sidebar */}
+              <section className="w-full lg:w-80 flex flex-col gap-6 shrink-0">
           {/* Quick Stats */}
           <div className="bg-[#0F1115] border border-white/10 p-5 rounded-lg">
             <h2 className="text-[10px] font-bold text-gray-400 uppercase mb-4 tracking-[0.2em]">Quick Stats</h2>
@@ -365,11 +427,32 @@ export default function App() {
                           onClick={(e) => {
                             e.preventDefault();
                             e.stopPropagation();
+                            handleViewDetails(account.username);
+                          }}
+                          className="text-[9px] uppercase border border-white/20 px-3 py-1.5 rounded bg-white/5 hover:bg-white/20 text-white transition-all cursor-pointer relative z-10 flex items-center gap-1.5"
+                        >
+                          <Eye className="w-3 h-3" />
+                          Details
+                        </button>
+                        <button 
+                          onClick={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
                             setConfirmData({ type: 'remove', username: account.username });
                           }}
                           className="text-[9px] uppercase border border-white/20 px-3 py-1.5 rounded bg-white/10 hover:bg-white/30 text-white transition-all cursor-pointer relative z-10"
                         >
                           Remove
+                        </button>
+                        <button 
+                          onClick={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            handleRepair(account.username);
+                          }}
+                          className="text-[9px] uppercase border border-blue-500/30 px-3 py-1.5 rounded bg-blue-500/20 hover:bg-blue-500/40 text-blue-100 transition-all cursor-pointer relative z-10"
+                        >
+                          Repair
                         </button>
                         <button 
                           onClick={(e) => {
@@ -408,6 +491,9 @@ export default function App() {
             </div>
           </div>
         </section>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </main>
 
       {/* Footer */}

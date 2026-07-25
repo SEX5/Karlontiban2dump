@@ -39,9 +39,16 @@ async function initDb() {
         profile_data TEXT,
         expiry_date TEXT,
         status TEXT,
-        last_backup TEXT
+        last_backup TEXT,
+        created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+        repair_count INTEGER DEFAULT 0
       )
     `);
+    
+    // Migration: Add columns if they don't exist
+    await client.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP`);
+    await client.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS repair_count INTEGER DEFAULT 0`);
+    
     client.release();
     console.log('Database initialized');
   } catch (err) {
@@ -151,6 +158,14 @@ async function performRepair(username: string, password: string, lastBackupStr: 
   return log.token;
 }
 
+async function incrementRepair(username: string) {
+  try {
+    await pool.query("UPDATE users SET repair_count = repair_count + 1 WHERE username = $1", [username]);
+  } catch (e) {
+    console.error("Failed to increment repair count", e);
+  }
+}
+
 async function backupAccount(username: string, token: string) {
   const profileRes = await CarXService.getLiveProfile(token);
   if (profileRes.success && profileRes.data) {
@@ -192,6 +207,7 @@ async function checkAllAccounts() {
           const newToken = await performRepair(u.username, u.password, u.profile_data);
           if (newToken) {
             console.log(`✅ Repaired: ${u.username}`);
+            await incrementRepair(u.username);
             await pool.query("UPDATE users SET token = $1, status = 'active' WHERE username = $2", [newToken, u.username]);
           } else {
             console.error(`❌ Repair failed for: ${u.username}`);
@@ -216,8 +232,18 @@ app.use(express.json());
 
 app.get('/api/accounts', async (req, res) => {
   try {
-    const result = await pool.query("SELECT username, status, expiry_date, last_backup FROM users");
+    const result = await pool.query("SELECT username, status, expiry_date, last_backup, created_at, repair_count FROM users ORDER BY created_at DESC");
     res.json(result.rows);
+  } catch (err) {
+    res.status(500).json({ error: 'Database error' });
+  }
+});
+
+app.get('/api/accounts/:username', async (req, res) => {
+  try {
+    const result = await pool.query("SELECT username, password, status, expiry_date, last_backup, created_at, repair_count FROM users WHERE username = $1", [req.params.username]);
+    if (result.rows.length === 0) return res.status(404).json({ error: 'Not found' });
+    res.json(result.rows[0]);
   } catch (err) {
     res.status(500).json({ error: 'Database error' });
   }
@@ -292,6 +318,29 @@ app.post('/api/accounts/:username/wipe', async (req, res) => {
 // Keep-alive route
 app.get('/api/health', (req, res) => {
   res.json({ status: 'awake', time: new Date().toISOString() });
+});
+
+app.post('/api/accounts/:username/repair', async (req, res) => {
+  const { username } = req.params;
+  try {
+    const userRes = await pool.query("SELECT * FROM users WHERE username = $1", [username]);
+    if (userRes.rows.length === 0) return res.status(404).json({ error: 'User not found' });
+    
+    const u = userRes.rows[0];
+    console.log(`🔧 Manual Repair Triggered: ${username}`);
+    
+    const newToken = await performRepair(u.username, u.password, u.profile_data);
+    if (newToken) {
+      await incrementRepair(username);
+      await pool.query("UPDATE users SET token = $1, status = 'active' WHERE username = $2", [newToken, u.username]);
+      res.json({ success: true, message: 'Account repaired successfully' });
+    } else {
+      throw new Error('Repair failed');
+    }
+  } catch (err) {
+    console.error('Manual repair failed:', err);
+    res.status(500).json({ error: 'Repair operation failed' });
+  }
 });
 
 app.get('/api/system/status', (req, res) => {
