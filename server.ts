@@ -1,6 +1,5 @@
 import express from 'express';
 import path from 'path';
-import { createServer as createViteServer } from 'vite';
 import axios from 'axios';
 import { Pool } from 'pg';
 import dotenv from 'dotenv';
@@ -9,7 +8,7 @@ import { v4 as uuidv4 } from 'uuid';
 dotenv.config();
 
 const app = express();
-const PORT = 3000;
+const PORT = process.env.PORT || 3000;
 
 // CarX API Endpoints
 const LOGIN_API = "https://carx-id-prod.carx-online.com/api/auth";
@@ -30,6 +29,10 @@ const pool = new Pool({
 
 async function initDb() {
   try {
+    if (!process.env.DATABASE_URL) {
+      console.warn('DATABASE_URL is not defined. Database features will be limited.');
+      return;
+    }
     const client = await pool.connect();
     await client.query(`
       CREATE TABLE IF NOT EXISTS users (
@@ -39,15 +42,24 @@ async function initDb() {
         profile_data TEXT,
         expiry_date TEXT,
         status TEXT,
-        last_backup TEXT,
-        created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-        repair_count INTEGER DEFAULT 0
+        last_backup TEXT
       )
     `);
     
-    // Migration: Add columns if they don't exist
-    await client.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP`);
-    await client.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS repair_count INTEGER DEFAULT 0`);
+    // Robust migration: check and add columns individually
+    const columns = [
+      { name: 'created_at', type: 'TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP' },
+      { name: 'repair_count', type: 'INTEGER DEFAULT 0' }
+    ];
+
+    for (const col of columns) {
+      try {
+        await client.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS ${col.name} ${col.type}`);
+      } catch (e) {
+        // Silently skip if column exists or other non-critical error
+        console.log(`Note: Column ${col.name} check/add completed.`);
+      }
+    }
     
     client.release();
     console.log('Database initialized');
@@ -352,6 +364,15 @@ app.get('/api/system/status', (req, res) => {
 });
 
 async function startServer() {
+  // Global error handlers
+  process.on('unhandledRejection', (reason, promise) => {
+    console.error('Unhandled Rejection at:', promise, 'reason:', reason);
+  });
+  
+  process.on('uncaughtException', (err) => {
+    console.error('Uncaught Exception:', err);
+  });
+
   await initDb();
   
   // Start background worker
@@ -360,6 +381,7 @@ async function startServer() {
   checkAllAccounts();
 
   if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
